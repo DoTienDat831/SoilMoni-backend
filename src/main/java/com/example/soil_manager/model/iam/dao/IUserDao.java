@@ -16,6 +16,8 @@ public interface IUserDao // khai báo các phương thức mà class triển kh
 
     User getByEmail(String email); // Tìm theo email
 
+    User lockById(Long userId);
+
     List<User> searchByUsername(String keyword); // Tìm kiếm một phần username
 
     void assignRole( // Gán role cho user

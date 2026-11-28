@@ -8,6 +8,7 @@ import com.example.soil_manager.model.iam.entity.*;
 import com.example.soil_manager.hibernateDao.HibernatePaginationSortingDao; //	Class DAO cơ sở chứa các chức năng truy vấn dùng chung
 
 import jakarta.persistence.EntityManager; // Công cụ làm việc với Entity thông qua JPA
+import jakarta.persistence.LockModeType;
 
 import org.springframework.stereotype.Repository; // Đánh dấu class là tầng truy cập dữ liệu
 import org.springframework.transaction.annotation.Transactional; // Quản lý Transaction
@@ -36,13 +37,26 @@ public class UserDaoImpl
     // FIND BY USERNAME Tìm user bằng username
     @Override
     public User getByUsername(String username) {
-        return getByField("username", username);
+        return entityManager.createQuery(
+                        "SELECT u FROM User u WHERE LOWER(u.username) = :username",
+                        User.class)
+                .setParameter("username", username.toLowerCase())
+                .getResultStream().findFirst().orElse(null);
     }
 
     // FIND BY EMAIL Tìm user bằng email
     @Override
     public User getByEmail(String email) {
-        return getByField("email", email);
+        return entityManager.createQuery(
+                        "SELECT u FROM User u WHERE LOWER(u.email) = :email",
+                        User.class)
+                .setParameter("email", email.toLowerCase())
+                .getResultStream().findFirst().orElse(null);
+    }
+
+    @Override
+    public User lockById(Long userId) {
+        return entityManager.find(User.class, userId, LockModeType.PESSIMISTIC_WRITE);
     }
 
     // SEARCH BY USERNAME
