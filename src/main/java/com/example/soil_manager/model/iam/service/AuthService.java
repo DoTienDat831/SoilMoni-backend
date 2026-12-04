@@ -1,5 +1,9 @@
 package com.example.soil_manager.model.iam.service;
 
+import com.example.soil_manager.config.JwtService;
+import com.example.soil_manager.exception.ConflictException;
+import com.example.soil_manager.exception.NotFoundException;
+import com.example.soil_manager.exception.UnauthorizedException;
 import com.example.soil_manager.model.iam.dao.IUserDao;
 import com.example.soil_manager.model.iam.dto.LoginRequest;
 import com.example.soil_manager.model.iam.dto.LoginResponse;
@@ -7,7 +11,6 @@ import com.example.soil_manager.model.iam.dto.RegisterRequest;
 import com.example.soil_manager.model.iam.dto.UserResponse;
 import com.example.soil_manager.model.iam.entity.User;
 import com.example.soil_manager.model.iam.enums.UserTypes;
-import com.example.soil_manager.config.JwtService;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -44,11 +47,11 @@ public class AuthService {
         String username = request.username().trim().toLowerCase(java.util.Locale.ROOT);
         String email = normalizeEmail(request.email());
         if (userDao.getByUsername(username) != null) {
-            throw new IllegalArgumentException("Username is already used");
+            throw new ConflictException("Username is already used");
         }
 
         if (userDao.getByEmail(email) != null) {
-            throw new IllegalArgumentException("Email is already used");
+            throw new ConflictException("Email is already used");
         }
 
         User user = User.builder()
@@ -84,7 +87,7 @@ public class AuthService {
         User user = userDao.getByEmail(email); // Lấy user từ db
 
         if (user == null) { // kiểm tra
-            throw new IllegalArgumentException("User not found");
+            throw new NotFoundException("User not found");
         }
 
         return new LoginResponse(jwtService.generateToken(user),
@@ -100,13 +103,13 @@ public class AuthService {
         if (authentication == null
                 || !authentication.isAuthenticated()
                 || "anonymousUser".equals(authentication.getPrincipal())) {
-            throw new IllegalStateException("User is not authenticated");
+            throw new UnauthorizedException("Authentication required");
         }
 
         User user = userDao.getByEmail(normalizeEmail(authentication.getName()));
 
         if (user == null) {
-            throw new IllegalArgumentException("User not found");
+            throw new UnauthorizedException("User not found");
         }
 
         return toUserResponse(user);

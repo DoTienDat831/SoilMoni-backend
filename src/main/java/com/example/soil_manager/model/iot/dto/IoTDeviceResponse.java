@@ -9,7 +9,6 @@ import java.util.UUID;
 public record IoTDeviceResponse(
         UUID deviceId,
         String deviceCode,
-        String pin,
         String name,
         String model,
         IoTStatus status,
@@ -20,7 +19,7 @@ public record IoTDeviceResponse(
     public static IoTDeviceResponse from(SensorNode node) {
         UUID plotId = node.getPlot() == null ? null : node.getPlot().getPlotId();
         String plotName = node.getPlot() == null ? null : node.getPlot().getName();
-        return new IoTDeviceResponse(node.getNodeId(), node.getDeviceCode(), node.getDevicePin(),
+        return new IoTDeviceResponse(node.getNodeId(), node.getDeviceCode(),
                 node.getName(), node.getModel(), node.getStatus(), node.getLastSeenAt(), plotId, plotName);
     }
 }

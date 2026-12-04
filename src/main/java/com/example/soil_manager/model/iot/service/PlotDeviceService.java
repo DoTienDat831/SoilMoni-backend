@@ -23,10 +23,19 @@ import java.util.UUID;
 public class PlotDeviceService {
     private final EntityManager entityManager;
     private final IUserDao userDao;
+    private final SensorProvisioningService provisioningService;
+    private final SimulatedReadingGenerator readingGenerator;
 
-    public PlotDeviceService(EntityManager entityManager, IUserDao userDao) {
+    public PlotDeviceService(
+            EntityManager entityManager,
+            IUserDao userDao,
+            SensorProvisioningService provisioningService,
+            SimulatedReadingGenerator readingGenerator
+    ) {
         this.entityManager = entityManager;
         this.userDao = userDao;
+        this.provisioningService = provisioningService;
+        this.readingGenerator = readingGenerator;
     }
 
     public IoTDeviceResponse assign(UUID plotId, UUID deviceId) {
@@ -59,6 +68,8 @@ public class PlotDeviceService {
         } catch (IllegalArgumentException | IllegalStateException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, exception.getMessage());
         }
+        provisioningService.ensureDefaultSensors(device);
+        readingGenerator.backfillIfEmpty(device);
         return IoTDeviceResponse.from(device);
     }
 

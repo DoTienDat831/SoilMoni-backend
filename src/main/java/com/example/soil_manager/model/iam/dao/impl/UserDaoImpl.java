@@ -2,6 +2,7 @@ package com.example.soil_manager.model.iam.dao.impl;
 
 // Class triển khai các phương thức đã khai báo trong IUserDao
 
+import com.example.soil_manager.exception.NotFoundException;
 import com.example.soil_manager.model.iam.dao.IUserDao;
 import com.example.soil_manager.model.iam.entity.*;
 
@@ -61,16 +62,24 @@ public class UserDaoImpl
 
     // SEARCH BY USERNAME
     @Override
-    public List<User> searchByUsername(String keyword) {
+    public List<User> searchByUsername(String keyword, int limit) {
+        String escaped = keyword
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        String pattern = "%" + escaped.toLowerCase(java.util.Locale.ROOT) + "%";
 
-        return findByHql(
-                """
-                SELECT u FROM User u
-                WHERE LOWER(u.username)
-                LIKE LOWER(CONCAT('%', :keyword, '%'))
-                """,
-                Map.of("keyword", keyword)
-        );
+        return entityManager.createQuery(
+                        """
+                        SELECT u FROM User u
+                        WHERE LOWER(u.username) LIKE :pattern ESCAPE '!'
+                        ORDER BY u.username
+                        """,
+                        User.class
+                )
+                .setParameter("pattern", pattern)
+                .setMaxResults(limit)
+                .getResultList();
     }
 
     // ASSIGN ROLE TO USER
@@ -89,7 +98,7 @@ public class UserDaoImpl
                 );
 
         if (user == null || role == null || organization == null) {
-            throw new IllegalArgumentException(
+            throw new NotFoundException(
                     "User, Role or Organization not found"
             );
         }

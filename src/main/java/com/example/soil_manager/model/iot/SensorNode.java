@@ -49,9 +49,6 @@ public class SensorNode {
     @Column(name = "credential_hash", length = 255)
     private String credentialHash;
 
-    @Column(name = "device_pin", length = 6)
-    private String devicePin;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
     private IoTStatus status = IoTStatus.PENDING;
@@ -71,12 +68,6 @@ public class SensorNode {
         this.model = model;
         this.credentialHash = credentialHash;
         this.status = IoTStatus.PENDING;
-    }
-
-    public SensorNode(String deviceCode, String name, String model, String credentialHash, String devicePin, User owner) {
-        this(deviceCode, name, model, credentialHash, owner);
-        this.devicePin = requireText(devicePin, "Device PIN is required");
-        if (this.devicePin.length() != 6) throw new IllegalArgumentException("Device PIN must contain six digits");
     }
 
     public SensorNode(String deviceCode, String name, String model, String credentialHash, User owner) {

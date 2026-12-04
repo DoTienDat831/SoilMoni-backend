@@ -18,7 +18,7 @@ public interface IUserDao // khai báo các phương thức mà class triển kh
 
     User lockById(Long userId);
 
-    List<User> searchByUsername(String keyword); // Tìm kiếm một phần username
+    List<User> searchByUsername(String keyword, int limit); // Tìm kiếm một phần username
 
     void assignRole( // Gán role cho user
             Long userId,

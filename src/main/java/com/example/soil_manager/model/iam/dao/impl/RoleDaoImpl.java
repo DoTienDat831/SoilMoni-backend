@@ -1,5 +1,6 @@
 package com.example.soil_manager.model.iam.dao.impl;
 
+import com.example.soil_manager.exception.NotFoundException;
 import com.example.soil_manager.model.iam.dao.IRoleDao;
 import com.example.soil_manager.model.iam.entity.*;
 
@@ -80,7 +81,7 @@ public class RoleDaoImpl
                 entityManager.find(Permission.class, permissionId);
 
         if (role == null || permission == null) {
-            throw new IllegalArgumentException(
+            throw new NotFoundException(
                     "Role or Permission not found"
             );
         }

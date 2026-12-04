@@ -16,11 +16,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
-import java.util.List;
+import java.util.Collection;
 import java.util.HashSet;
-import java.util.Set;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -72,14 +75,69 @@ public class FarmService {
         site.setAreaM2(request.areaM2());
         site.setPlantCount(request.plantCount());
         site.setStatus(request.status());
-        site.getPlots().clear();
-        request.plots().forEach(plot -> site.getPlots().add(toPlot(plot, site)));
-        return toResponse(siteDao.update(site));
+
+        Map<UUID, Plot> existingById = site.getPlots().stream()
+                .collect(Collectors.toMap(Plot::getPlotId, p -> p));
+
+        Set<UUID> requestedIds = new HashSet<>();
+        for (PlotRequest plotReq : request.plots()) {
+            if (plotReq.plotId() != null) {
+                if (!requestedIds.add(plotReq.plotId())) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Duplicate plotId in request");
+                }
+                if (!existingById.containsKey(plotReq.plotId())) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Plot does not belong to this site");
+                }
+            }
+        }
+
+        List<UUID> removedIds = existingById.keySet().stream()
+                .filter(existingId -> !requestedIds.contains(existingId))
+                .toList();
+
+        if (!removedIds.isEmpty()) {
+            detachPlotReferences(removedIds);
+            site.getPlots().removeIf(plot -> removedIds.contains(plot.getPlotId()));
+            entityManager.flush();
+        }
+
+        // Move relocated plots to temporary negative row indices first so swapping two plots does not violate uk_plot_site_position.
+        int tempRow = -1;
+        boolean hasMovedPlots = false;
+        for (PlotRequest plotReq : request.plots()) {
+            if (plotReq.plotId() != null) {
+                Plot existing = existingById.get(plotReq.plotId());
+                boolean moved = !Objects.equals(existing.getRowIndex(), plotReq.rowIndex())
+                        || !Objects.equals(existing.getColumnIndex(), plotReq.columnIndex());
+                if (moved) {
+                    existing.setRowIndex(tempRow--);
+                    hasMovedPlots = true;
+                }
+            }
+        }
+        if (hasMovedPlots) {
+            entityManager.flush();
+        }
+
+        for (PlotRequest plotReq : request.plots()) {
+            if (plotReq.plotId() != null) {
+                applyPlot(existingById.get(plotReq.plotId()), plotReq);
+            } else {
+                site.getPlots().add(toPlot(plotReq, site));
+            }
+        }
+
+        entityManager.flush();
+        return toResponse(site);
     }
 
     public void deleteSite(UUID id) {
-        requireSite(id);
-        siteDao.deleteByPk(id);
+        Site site = requireSite(id);
+        List<UUID> plotIds = plotDao.findBySiteId(id).stream()
+                .map(Plot::getPlotId)
+                .toList();
+        detachPlotReferences(plotIds);
+        siteDao.deleteByPk(site.getSiteId());
     }
 
     @Transactional(readOnly = true)
@@ -104,7 +162,18 @@ public class FarmService {
 
     public void deletePlot(UUID plotId) {
         requirePlot(plotId);
+        detachPlotReferences(List.of(plotId));
         plotDao.deleteByPk(plotId);
+    }
+
+    private void detachPlotReferences(Collection<UUID> plotIds) {
+        if (plotIds == null || plotIds.isEmpty()) return;
+        entityManager.createQuery("UPDATE SensorNode n SET n.plot = null WHERE n.plot.plotId IN :plotIds")
+                .setParameter("plotIds", plotIds)
+                .executeUpdate();
+        entityManager.createQuery("UPDATE SensorReading r SET r.plot = null WHERE r.plot.plotId IN :plotIds")
+                .setParameter("plotIds", plotIds)
+                .executeUpdate();
     }
 
     private Site requireSite(UUID id) {

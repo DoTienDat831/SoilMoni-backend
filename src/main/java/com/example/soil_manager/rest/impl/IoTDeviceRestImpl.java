@@ -1,6 +1,8 @@
 package com.example.soil_manager.rest.impl;
 
+import com.example.soil_manager.model.iot.dto.ConnectDeviceRequest;
 import com.example.soil_manager.model.iot.dto.IoTDeviceResponse;
+import com.example.soil_manager.model.iot.dto.PurchasedDeviceResponse;
 import com.example.soil_manager.model.iot.service.IoTDeviceService;
 import com.example.soil_manager.rest.IoTDeviceRest;
 import org.springframework.web.bind.annotation.RestController;
@@ -17,5 +19,10 @@ public class IoTDeviceRestImpl implements IoTDeviceRest {
     public List<IoTDeviceResponse> getMyDevices() { return deviceService.getMyDevices(); }
 
     @Override
-    public IoTDeviceResponse purchaseSoilSense() { return deviceService.purchaseSoilSense(); }
+    public PurchasedDeviceResponse purchaseSoilSense() { return deviceService.purchaseSoilSense(); }
+
+    @Override
+    public IoTDeviceResponse connectDevice(ConnectDeviceRequest request) {
+        return deviceService.connectDevice(request);
+    }
 }
