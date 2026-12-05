@@ -1,9 +1,9 @@
 package com.example.soil_manager.model.iam.service;
 
+import com.example.soil_manager.config.CurrentUserProvider;
 import com.example.soil_manager.config.JwtService;
 import com.example.soil_manager.exception.ConflictException;
 import com.example.soil_manager.exception.NotFoundException;
-import com.example.soil_manager.exception.UnauthorizedException;
 import com.example.soil_manager.model.iam.dao.IUserDao;
 import com.example.soil_manager.model.iam.dto.LoginRequest;
 import com.example.soil_manager.model.iam.dto.LoginResponse;
@@ -14,7 +14,6 @@ import com.example.soil_manager.model.iam.enums.UserTypes;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,17 +27,20 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder; // hash mật khẩu trước khi lưu
     private final AuthenticationManager authenticationManager; // xác thực thông tin đăng nhập
     private final JwtService jwtService; // tạo JWT Token, Token được frontend sử dụng trong các request tiếp theo để chứng minh người dùng đã đăng nhập.
+    private final CurrentUserProvider currentUserProvider;
 
     public AuthService(
             IUserDao userDao,
             PasswordEncoder passwordEncoder,
             AuthenticationManager authenticationManager,
-            JwtService jwtService
+            JwtService jwtService,
+            CurrentUserProvider currentUserProvider
     ) {
         this.userDao = userDao;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
+        this.currentUserProvider = currentUserProvider;
     }
 
     // Register
@@ -97,22 +99,7 @@ public class AuthService {
 
     //
     public UserResponse getCurrentUser() {
-        var authentication =
-                SecurityContextHolder.getContext().getAuthentication();
-
-        if (authentication == null
-                || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-            throw new UnauthorizedException("Authentication required");
-        }
-
-        User user = userDao.getByEmail(normalizeEmail(authentication.getName()));
-
-        if (user == null) {
-            throw new UnauthorizedException("User not found");
-        }
-
-        return toUserResponse(user);
+        return toUserResponse(currentUserProvider.requireUser());
     }
 
     private UserResponse toUserResponse(User user) {

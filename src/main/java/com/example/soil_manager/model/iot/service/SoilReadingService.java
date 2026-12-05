@@ -1,10 +1,9 @@
 package com.example.soil_manager.model.iot.service;
 
+import com.example.soil_manager.config.CurrentUserProvider;
 import com.example.soil_manager.exception.NotFoundException;
-import com.example.soil_manager.exception.UnauthorizedException;
 import com.example.soil_manager.model.farm.entity.Plot;
 import com.example.soil_manager.model.farm.entity.Site;
-import com.example.soil_manager.model.iam.dao.IUserDao;
 import com.example.soil_manager.model.iam.entity.User;
 import com.example.soil_manager.model.iot.SensorNode;
 import com.example.soil_manager.model.iot.dto.PlotLatestReadingsResponse;
@@ -15,8 +14,6 @@ import com.example.soil_manager.model.iot.entity.SensorReading;
 import com.example.soil_manager.model.iot.enums.IoTStatus;
 import com.example.soil_manager.model.iot.enums.SensorType;
 import jakarta.persistence.EntityManager;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,7 +24,6 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -39,11 +35,11 @@ public class SoilReadingService {
     private static final int MAX_HISTORY_LIMIT = 500;
 
     private final EntityManager entityManager;
-    private final IUserDao userDao;
+    private final CurrentUserProvider currentUserProvider;
 
-    public SoilReadingService(EntityManager entityManager, IUserDao userDao) {
+    public SoilReadingService(EntityManager entityManager, CurrentUserProvider currentUserProvider) {
         this.entityManager = entityManager;
-        this.userDao = userDao;
+        this.currentUserProvider = currentUserProvider;
     }
 
     public List<PlotLatestReadingsResponse> getLatestForSite(UUID siteId) {
@@ -190,13 +186,6 @@ public class SoilReadingService {
     }
 
     private User currentUser() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-            throw new UnauthorizedException("Authentication required");
-        }
-        User user = userDao.getByEmail(authentication.getName().trim().toLowerCase(Locale.ROOT));
-        if (user == null) throw new UnauthorizedException("User not found");
-        return user;
+        return currentUserProvider.requireUser();
     }
 }

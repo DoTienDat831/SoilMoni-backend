@@ -1,10 +1,12 @@
 package com.example.soil_manager.model.iot.service;
 
+import com.example.soil_manager.config.CurrentUserProvider;
 import com.example.soil_manager.exception.BusinessRuleException;
 import com.example.soil_manager.exception.ConflictException;
 import com.example.soil_manager.exception.NotFoundException;
 import com.example.soil_manager.model.iam.dao.IUserDao;
 import com.example.soil_manager.model.iam.entity.User;
+import com.example.soil_manager.model.iam.enums.UserTypes;
 import com.example.soil_manager.model.iot.SensorNode;
 import com.example.soil_manager.model.iot.dto.ConnectDeviceRequest;
 import com.example.soil_manager.model.iot.dto.IoTDeviceResponse;
@@ -13,8 +15,6 @@ import com.example.soil_manager.model.iot.enums.IoTStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +32,7 @@ public class IoTDeviceService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final EntityManager entityManager;
     private final IUserDao userDao;
+    private final CurrentUserProvider currentUserProvider;
     private final PasswordEncoder passwordEncoder;
     private final SensorProvisioningService provisioningService;
     private final SimulatedReadingGenerator readingGenerator;
@@ -39,20 +40,36 @@ public class IoTDeviceService {
     public IoTDeviceService(
             EntityManager entityManager,
             IUserDao userDao,
+            CurrentUserProvider currentUserProvider,
             PasswordEncoder passwordEncoder,
             SensorProvisioningService provisioningService,
             SimulatedReadingGenerator readingGenerator
     ) {
         this.entityManager = entityManager;
         this.userDao = userDao;
+        this.currentUserProvider = currentUserProvider;
         this.passwordEncoder = passwordEncoder;
         this.provisioningService = provisioningService;
         this.readingGenerator = readingGenerator;
     }
 
     public PurchasedDeviceResponse purchaseSoilSense() {
-        User owner = currentUser();
-        String deviceCode = "SM-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        User authenticated = currentUser();
+        // Serialize device creation per account so concurrent purchases cannot exceed the plan limit.
+        User owner = userDao.lockById(authenticated.getId());
+        if (owner == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found");
+
+        UserTypes plan = owner.getPlan() == null ? UserTypes.FREE : owner.getPlan();
+        Long currentDeviceCount = entityManager.createQuery(
+                        "SELECT COUNT(n) FROM SensorNode n WHERE n.owner.id = :ownerId", Long.class)
+                .setParameter("ownerId", owner.getId())
+                .getSingleResult();
+        if (currentDeviceCount >= plan.getDeviceLimit()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Device limit reached for " + plan.name() + " plan (" + plan.getDeviceLimit() + ").");
+        }
+
+        String deviceCode = generateUniqueDeviceCode();
         String rawPin = String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
         String pinHash = passwordEncoder.encode(rawPin);
         SensorNode device = new SensorNode(deviceCode, "SoilSense IoT", "SoilSense IoT", pinHash, owner);
@@ -60,6 +77,18 @@ public class IoTDeviceService {
         entityManager.flush();
         provisioningService.ensureDefaultSensors(device);
         return PurchasedDeviceResponse.from(device, rawPin);
+    }
+
+    private String generateUniqueDeviceCode() {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String candidate = "SM-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
+            Long exists = entityManager.createQuery(
+                            "SELECT COUNT(n) FROM SensorNode n WHERE UPPER(n.deviceCode) = :code", Long.class)
+                    .setParameter("code", candidate)
+                    .getSingleResult();
+            if (exists == 0) return candidate;
+        }
+        throw new ConflictException("Could not generate a unique device code, please retry");
     }
 
     public IoTDeviceResponse connectDevice(ConnectDeviceRequest request) {
@@ -108,13 +137,6 @@ public class IoTDeviceService {
     }
 
     private User currentUser() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
-        User user = userDao.getByEmail(authentication.getName().trim().toLowerCase(Locale.ROOT));
-        if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found");
-        return user;
+        return currentUserProvider.requireUser();
     }
 }

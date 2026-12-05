@@ -86,16 +86,7 @@ public abstract class HibernatePaginationSortingDao< // Khai báo lớp trừu t
                 + getEntityName() + " e";
 
         if (sort != null && sort.isSorted()) {
-
-            String orderBy = sort.stream()
-                    .map(order -> "e."
-                            + order.getProperty()
-                            + " "
-                            + order.getDirection().name())
-                    .reduce((a, b) -> a + ", " + b)
-                    .orElse("");
-
-            jpql += " ORDER BY " + orderBy;
+            jpql += " ORDER BY " + buildSafeOrderBy(sort);
         }
 
         return entityManager
@@ -114,17 +105,8 @@ public abstract class HibernatePaginationSortingDao< // Khai báo lớp trừu t
                 entityManager.createQuery(jpql, entityClass);
 
         if (pageable.getSort().isSorted()) {
-
-            String orderBy = pageable.getSort().stream()
-                    .map(order -> "e."
-                            + order.getProperty()
-                            + " "
-                            + order.getDirection().name())
-                    .reduce((a, b) -> a + ", " + b)
-                    .orElse("");
-
             query = entityManager.createQuery(
-                    jpql + " ORDER BY " + orderBy,
+                    jpql + " ORDER BY " + buildSafeOrderBy(pageable.getSort()),
                     entityClass
             );
         }
@@ -181,5 +163,21 @@ public abstract class HibernatePaginationSortingDao< // Khai báo lớp trừu t
                 .getResultStream()
                 .findFirst()
                 .orElse(null);
+    }
+
+    private String buildSafeOrderBy(Sort sort) {
+        var entityType = entityManager.getMetamodel().entity(entityClass);
+        return sort.stream()
+                .map(order -> {
+                    String property = order.getProperty();
+                    try {
+                        entityType.getAttribute(property);
+                    } catch (IllegalArgumentException exception) {
+                        throw new IllegalArgumentException("Invalid sort property: " + property);
+                    }
+                    return "e." + property + " " + order.getDirection().name();
+                })
+                .reduce((a, b) -> a + ", " + b)
+                .orElse("");
     }
 }

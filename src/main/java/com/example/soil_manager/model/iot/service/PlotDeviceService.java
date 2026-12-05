@@ -1,7 +1,7 @@
 package com.example.soil_manager.model.iot.service;
 
+import com.example.soil_manager.config.CurrentUserProvider;
 import com.example.soil_manager.model.farm.entity.Plot;
-import com.example.soil_manager.model.iam.dao.IUserDao;
 import com.example.soil_manager.model.iam.entity.User;
 import com.example.soil_manager.model.iot.SensorNode;
 import com.example.soil_manager.model.iot.dto.IoTDeviceResponse;
@@ -9,31 +9,28 @@ import com.example.soil_manager.model.iot.enums.IoTStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Locale;
 import java.util.UUID;
 
 @Service
 @Transactional
 public class PlotDeviceService {
     private final EntityManager entityManager;
-    private final IUserDao userDao;
+    private final CurrentUserProvider currentUserProvider;
     private final SensorProvisioningService provisioningService;
     private final SimulatedReadingGenerator readingGenerator;
 
     public PlotDeviceService(
             EntityManager entityManager,
-            IUserDao userDao,
+            CurrentUserProvider currentUserProvider,
             SensorProvisioningService provisioningService,
             SimulatedReadingGenerator readingGenerator
     ) {
         this.entityManager = entityManager;
-        this.userDao = userDao;
+        this.currentUserProvider = currentUserProvider;
         this.provisioningService = provisioningService;
         this.readingGenerator = readingGenerator;
     }
@@ -106,13 +103,6 @@ public class PlotDeviceService {
     }
 
     private User currentUser() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
-        User user = userDao.getByEmail(authentication.getName().trim().toLowerCase(Locale.ROOT));
-        if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found");
-        return user;
+        return currentUserProvider.requireUser();
     }
 }

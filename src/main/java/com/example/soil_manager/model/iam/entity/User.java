@@ -32,6 +32,7 @@ public class User {
     private String fullName;
 
     @Column(nullable = false)
+    @Builder.Default
     private Boolean enable = true;
 
     @Enumerated(EnumType.STRING)

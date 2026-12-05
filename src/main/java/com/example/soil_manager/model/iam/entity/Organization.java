@@ -25,5 +25,6 @@ public class Organization {
 
     private String description;
 
+    @Builder.Default
     private Boolean enabled = true;
 }

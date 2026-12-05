@@ -1,5 +1,6 @@
 package com.example.soil_manager.model.farm.service;
 
+import com.example.soil_manager.config.CurrentUserProvider;
 import com.example.soil_manager.model.farm.dao.IPlotDao;
 import com.example.soil_manager.model.farm.dao.ISiteDao;
 import com.example.soil_manager.model.farm.dto.*;
@@ -10,13 +11,13 @@ import com.example.soil_manager.model.iam.entity.User;
 import com.example.soil_manager.model.iam.enums.UserTypes;
 import com.example.soil_manager.model.iot.SensorNode;
 import jakarta.persistence.EntityManager;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -32,12 +33,20 @@ public class FarmService {
     private final IPlotDao plotDao;
     private final EntityManager entityManager;
     private final IUserDao userDao;
+    private final CurrentUserProvider currentUserProvider;
 
-    public FarmService(ISiteDao siteDao, IPlotDao plotDao, EntityManager entityManager, IUserDao userDao) {
+    public FarmService(
+            ISiteDao siteDao,
+            IPlotDao plotDao,
+            EntityManager entityManager,
+            IUserDao userDao,
+            CurrentUserProvider currentUserProvider
+    ) {
         this.siteDao = siteDao;
         this.plotDao = plotDao;
         this.entityManager = entityManager;
         this.userDao = userDao;
+        this.currentUserProvider = currentUserProvider;
     }
 
     public SiteResponse createSite(SiteRequest request) {
@@ -61,7 +70,13 @@ public class FarmService {
 
     @Transactional(readOnly = true)
     public List<SiteResponse> getSites() {
-        return siteDao.findAllByOwner(getCurrentUser().getId()).stream().map(this::toResponse).toList();
+        List<Site> sites = siteDao.findAllByOwner(getCurrentUser().getId());
+        if (sites.isEmpty()) return List.of();
+        List<UUID> siteIds = sites.stream().map(Site::getSiteId).toList();
+        Map<UUID, List<PlotResponse>> plotsBySite = loadPlotsBySiteIds(siteIds);
+        return sites.stream()
+                .map(site -> toSiteResponse(site, plotsBySite.getOrDefault(site.getSiteId(), List.of())))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -137,20 +152,65 @@ public class FarmService {
                 .map(Plot::getPlotId)
                 .toList();
         detachPlotReferences(plotIds);
+        entityManager.createQuery("DELETE FROM DataAudit a WHERE a.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM DataIssue i WHERE i.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM QualityCheck c WHERE c.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM QualityRule r WHERE r.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM ReportRecord r WHERE r.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM KpiMetric k WHERE k.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM EconomicResult er WHERE er.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM TreatmentApplication a WHERE a.experiment.experimentId IN (SELECT e.experimentId FROM Experiment e WHERE e.site.siteId = :siteId)")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM GrowthStage g WHERE g.experiment.experimentId IN (SELECT e.experimentId FROM Experiment e WHERE e.site.siteId = :siteId)")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM Treatment t WHERE t.experiment.experimentId IN (SELECT e.experimentId FROM Experiment e WHERE e.site.siteId = :siteId)")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM Experiment e WHERE e.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM EnrichmentResult r WHERE r.enrichmentBatch.enrichmentId IN (SELECT eb.enrichmentId FROM EnrichmentBatch eb WHERE eb.site.siteId = :siteId)")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM EnrichmentBatch eb WHERE eb.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM BiocharBatch b WHERE b.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM FeedstockBatch f WHERE f.site.siteId = :siteId")
+                .setParameter("siteId", id)
+                .executeUpdate();
         siteDao.deleteByPk(site.getSiteId());
     }
 
     @Transactional(readOnly = true)
     public List<PlotResponse> getPlots(UUID siteId) {
         requireSite(siteId);
-        return plotDao.findBySiteId(siteId).stream().map(this::toResponse).toList();
+        return loadPlotsBySiteIds(List.of(siteId)).getOrDefault(siteId, List.of());
     }
 
     public PlotResponse createPlot(UUID siteId, PlotRequest request) {
         Site site = requireSite(siteId);
         if (plotDao.findBySiteId(siteId).size() >= 20) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A site can have at most 20 plots");
         ensurePositionAvailable(siteId, request, null);
-        return toResponse(plotDao.create(toPlot(request, site)));
+        return toPlotResponse(plotDao.create(toPlot(request, site)), null);
     }
 
     public PlotResponse updatePlot(UUID plotId, PlotRequest request) {
@@ -174,6 +234,12 @@ public class FarmService {
         entityManager.createQuery("UPDATE SensorReading r SET r.plot = null WHERE r.plot.plotId IN :plotIds")
                 .setParameter("plotIds", plotIds)
                 .executeUpdate();
+        entityManager.createQuery("UPDATE DataIssue i SET i.plot = null WHERE i.plot.plotId IN :plotIds")
+                .setParameter("plotIds", plotIds)
+                .executeUpdate();
+        entityManager.createQuery("DELETE FROM TreatmentApplication a WHERE a.plot.plotId IN :plotIds")
+                .setParameter("plotIds", plotIds)
+                .executeUpdate();
     }
 
     private Site requireSite(UUID id) {
@@ -186,14 +252,7 @@ public class FarmService {
     }
 
     private User getCurrentUser() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
-                || "anonymousUser".equals(authentication.getPrincipal())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
-        User user = userDao.getByEmail(authentication.getName().trim().toLowerCase(java.util.Locale.ROOT));
-        if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found");
-        return user;
+        return currentUserProvider.requireUser();
     }
 
     private Plot requirePlot(UUID id) {
@@ -222,9 +281,37 @@ public class FarmService {
     }
 
     private SiteResponse toResponse(Site site) {
-        List<PlotResponse> plots = entityManager.createQuery("SELECT p FROM Plot p WHERE p.site.siteId = :siteId ORDER BY p.name", Plot.class)
-                .setParameter("siteId", site.getSiteId()).getResultList().stream().map(this::toResponse).toList();
-        return new SiteResponse(site.getSiteId(), site.getName(), site.getAddress(), site.getAreaM2(), site.getPlantCount(), site.getStatus(), plots);
+        List<PlotResponse> plots = loadPlotsBySiteIds(List.of(site.getSiteId()))
+                .getOrDefault(site.getSiteId(), List.of());
+        return toSiteResponse(site, plots);
+    }
+
+    private SiteResponse toSiteResponse(Site site, List<PlotResponse> plots) {
+        return new SiteResponse(site.getSiteId(), site.getName(), site.getAddress(),
+                site.getAreaM2(), site.getPlantCount(), site.getStatus(), plots);
+    }
+
+    private Map<UUID, List<PlotResponse>> loadPlotsBySiteIds(Collection<UUID> siteIds) {
+        if (siteIds == null || siteIds.isEmpty()) return Map.of();
+
+        List<Object[]> rows = entityManager.createQuery(
+                        "SELECT p.site.siteId, p, n FROM Plot p "
+                                + "LEFT JOIN SensorNode n ON n.plot = p "
+                                + "WHERE p.site.siteId IN :siteIds "
+                                + "ORDER BY p.name ASC",
+                        Object[].class)
+                .setParameter("siteIds", siteIds)
+                .getResultList();
+
+        Map<UUID, List<PlotResponse>> plotsBySite = new HashMap<>();
+        for (Object[] row : rows) {
+            UUID siteId = (UUID) row[0];
+            Plot plot = (Plot) row[1];
+            SensorNode device = (SensorNode) row[2];
+            plotsBySite.computeIfAbsent(siteId, k -> new ArrayList<>())
+                    .add(toPlotResponse(plot, device));
+        }
+        return plotsBySite;
     }
 
     private PlotResponse toResponse(Plot plot) {
@@ -232,6 +319,10 @@ public class FarmService {
                         "SELECT n FROM SensorNode n WHERE n.plot.plotId = :plotId", SensorNode.class)
                 .setParameter("plotId", plot.getPlotId()).setMaxResults(1).getResultList();
         SensorNode device = devices.isEmpty() ? null : devices.get(0);
+        return toPlotResponse(plot, device);
+    }
+
+    private PlotResponse toPlotResponse(Plot plot, SensorNode device) {
         return new PlotResponse(plot.getPlotId(), plot.getName(), plot.getAreaM2(), plot.getRowIndex(),
                 plot.getColumnIndex(), plot.getCropName(), plot.getSoilType(), plot.getStatus(),
                 device == null ? null : device.getNodeId(),
